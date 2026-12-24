@@ -746,36 +746,6 @@ E2E 启动器会在系统临时目录复制应用和依赖、执行正式迁移�
 | [setup-wsl-network.md](doc/setup-wsl-network.md) | WSL 网络配置 |
 | [FORK_EXTENSION_POINTS.md](doc/FORK_EXTENSION_POINTS.md) | 服务端扩展点（`AI_ACCOUNT_EXTENSION`、`APP_SHELL_EXTENSION` 与顶栏身份切换复用） |
 
-## 💬 交流与贡献
-
-使用中遇到问题、想分享用法或提建议，欢迎加入 QQ 群 **964325781**，或用 QQ 扫描下方二维码。Bug 和功能需求仍建议提交到 [Issues](https://github.com/margrop/wrong-notebook/issues)，方便跟踪处理；在群里发截图前请隐去孩子姓名、学校、账号和访问地址。
-
-<img src="doc/images/qq-group.webp" alt="小马错题本用户交流 QQ 群二维码，群号 964325781" width="240">
-
-也可以在 X 上关注作者 [@MargropMe](https://x.com/MargropMe)，获取更新动态或私信交流。
-
-欢迎提交 Issue 和 Pull Request，请先阅读[贡献指南](CONTRIBUTING.md)和[行为准则](CODE_OF_CONDUCT.md)。提问和反馈方式见[获取帮助](SUPPORT.md)，安全漏洞请按[安全策略](SECURITY.md)私下报告。各正式版的改动见[更新日志](CHANGELOG.md)。
-
-## 🙏 鸣谢
-
-感谢每一位提交过 Pull Request、反馈 Bug、提出功能建议或分享使用体验的社区成员！
-
-<a href="https://github.com/margrop/wrong-notebook/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=margrop/wrong-notebook" alt="小马错题本代码贡献者头像墙">
-</a>
-
-完整的代码贡献者与 Issue 反馈鸣谢名单见 [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md)。
-
-## ☕ 支持项目
-
-如果小马错题本帮你节省了整理错题和复习的时间，欢迎用支付宝请作者喝杯咖啡，或帮忙分担测试不同 AI 模型识题、解题效果的 Token 费用。感谢你的支持！
-
-<a href="doc/images/alipay-support.png"><img src="doc/images/alipay-support.png" alt="支付宝收款码，自愿支持小马错题本开发" width="320"></a>
-
-在手机上可以点开原图保存，再打开支付宝「扫一扫」从相册选取。
-
-欢迎匿名支持。如果愿意在项目感谢名单留名，可以通过上方 QQ 群私信作者，告诉我你希望展示的昵称。给项目点个 Star，或在 [Issues](https://github.com/margrop/wrong-notebook/issues) 反馈一个具体的使用问题，也很有帮助。
-
 ## 📄 许可证
 
 [MIT License](LICENSE)

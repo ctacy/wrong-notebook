@@ -715,36 +715,6 @@ For usage, deployment and FAQ, see the [Wiki in English](https://github.com/marg
 | [setup-wsl-network.md](doc/setup-wsl-network.md) | WSL networking |
 | [FORK_EXTENSION_POINTS.md](doc/FORK_EXTENSION_POINTS.md) | Server extension points (`AI_ACCOUNT_EXTENSION`, `APP_SHELL_EXTENSION`, and header identity switcher reuse) |
 
-## 💬 Community and contributing
-
-To ask questions, share how you use the app or suggest ideas, join the QQ group **964325781** (conversations are mainly in Chinese), or scan the QR code below with QQ. Please still report bugs and feature requests in [Issues](https://github.com/margrop/wrong-notebook/issues) so they can be tracked. Before posting screenshots, hide your child's name, school, account details and server addresses.
-
-<img src="doc/images/qq-group.webp" alt="QR code for the wrong-notebook QQ user group, group number 964325781" width="240">
-
-You can also follow the author on X at [@MargropMe](https://x.com/MargropMe) for updates or to send a message.
-
-Issues and pull requests are welcome. Please read the [contributing guide](CONTRIBUTING.md) (Chinese) and the [code of conduct](CODE_OF_CONDUCT.md). For questions and bug reports, see [getting help](SUPPORT.md). Report security vulnerabilities privately as described in the [security policy](SECURITY.md). See the [changelog](CHANGELOG.md) (Chinese) for changes in each stable release.
-
-## 🙏 Acknowledgments
-
-Thank you to everyone who has contributed pull requests, reported bugs, suggested features, or shared feedback!
-
-<a href="https://github.com/margrop/wrong-notebook/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=margrop/wrong-notebook" alt="PonyNote code contributors">
-</a>
-
-See [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md) for the full list of code contributors and issue reporters.
-
-## ☕ Support the project
-
-If PonyNote saves you time organizing and reviewing mistakes, you can use Alipay to buy the author a coffee or help pay for the tokens used to test how different AI models recognize and solve questions. Thanks for your support!
-
-<a href="doc/images/alipay-support.png"><img src="doc/images/alipay-support.png" alt="Alipay QR code for voluntary support of PonyNote" width="320"></a>
-
-On a phone, open the full image and save it, then select it from your photo album in Alipay's scanner.
-
-Anonymous support is welcome. If you'd like to be thanked by name, message me privately through the QQ group above with the name you'd like displayed. Starring the project or reporting a specific problem in [Issues](https://github.com/margrop/wrong-notebook/issues) helps too.
-
 ## 📄 License
 
 [MIT License](LICENSE)
