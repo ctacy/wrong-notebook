@@ -694,3 +694,382 @@ jobs:
               sleep 5
             done
           done
+
+  homebrew:
+    name: Update Homebrew Tap
+    needs: [release]
+    # 仅正式版标签（不含 -）自动同步到 margrop/homebrew-tap；未配置 HOMEBREW_TAP_DEPLOY_KEY 时跳过而不阻断主发布
+    if: github.server_url == 'https://github.com' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check Homebrew Tap deploy key
+        id: key-check
+        env:
+          HOMEBREW_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+        run: |
+          if [ -z "$HOMEBREW_TAP_DEPLOY_KEY" ]; then
+            echo "::warning::未配置 HOMEBREW_TAP_DEPLOY_KEY，跳过更新 margrop/homebrew-tap（见 doc/INSTALL_PACKAGES.md）"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.key-check.outputs.enabled == 'true'
+        with:
+          path: repo
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.key-check.outputs.enabled == 'true'
+        with:
+          repository: margrop/homebrew-tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          path: tap
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.key-check.outputs.enabled == 'true'
+        with:
+          node-version: '24'
+
+      - name: Download release checksums and update Cask
+        if: steps.key-check.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern 'SHA256SUMS.txt' --dir .
+          node repo/scripts/package/homebrew-cask.mjs \
+            --version "$VERSION" \
+            --checksums SHA256SUMS.txt \
+            --output tap/Casks/wrong-notebook.rb
+
+      - name: Commit and push tap update
+        if: steps.key-check.outputs.enabled == 'true'
+        working-directory: tap
+        run: |
+          if git diff --quiet Casks/wrong-notebook.rb; then
+            echo "Homebrew Cask 无变化，跳过推送"
+            exit 0
+          fi
+          VERSION="${GITHUB_REF_NAME#v}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/wrong-notebook.rb
+          git commit -m "chore: 更新 wrong-notebook 至 v${VERSION}"
+          git push origin HEAD:main
+
+  scoop:
+    name: Update Scoop Bucket
+    needs: [release]
+    # 仅正式版标签（不含 -）自动同步到 margrop/scoop-bucket；未配置 SCOOP_BUCKET_DEPLOY_KEY 时跳过而不阻断主发布
+    if: github.server_url == 'https://github.com' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check Scoop Bucket deploy key
+        id: key-check
+        env:
+          SCOOP_BUCKET_DEPLOY_KEY: ${{ secrets.SCOOP_BUCKET_DEPLOY_KEY }}
+        run: |
+          if [ -z "$SCOOP_BUCKET_DEPLOY_KEY" ]; then
+            echo "::warning::未配置 SCOOP_BUCKET_DEPLOY_KEY，跳过更新 margrop/scoop-bucket（见 doc/INSTALL_PACKAGES.md）"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.key-check.outputs.enabled == 'true'
+        with:
+          path: repo
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.key-check.outputs.enabled == 'true'
+        with:
+          repository: margrop/scoop-bucket
+          ssh-key: ${{ secrets.SCOOP_BUCKET_DEPLOY_KEY }}
+          path: bucket
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.key-check.outputs.enabled == 'true'
+        with:
+          node-version: '24'
+
+      - name: Download release checksums and update Scoop manifest
+        if: steps.key-check.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern 'SHA256SUMS.txt' --dir .
+          node repo/scripts/package/scoop-manifest.mjs \
+            --version "$VERSION" \
+            --checksums SHA256SUMS.txt \
+            --output bucket/bucket/wrong-notebook.json
+
+      - name: Commit and push bucket update
+        if: steps.key-check.outputs.enabled == 'true'
+        working-directory: bucket
+        run: |
+          if git diff --quiet bucket/wrong-notebook.json; then
+            echo "Scoop 清单无变化，跳过推送"
+            exit 0
+          fi
+          VERSION="${GITHUB_REF_NAME#v}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bucket/wrong-notebook.json
+          git commit -m "chore: 更新 wrong-notebook 至 v${VERSION}"
+          git push origin HEAD:main
+
+  winget:
+    name: Update WinGet Package
+    needs: [release]
+    # 仅正式版标签（不含 -）向 microsoft/winget-pkgs 提升级 PR；未配置 WINGET_TOKEN 时跳过而不阻断主发布
+    if: github.server_url == 'https://github.com' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check WinGet token
+        id: token-check
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if [ -z "$WINGET_TOKEN" ]; then
+            echo "::warning::未配置 WINGET_TOKEN，跳过向 microsoft/winget-pkgs 提交更新（见 doc/INSTALL_PACKAGES.md）"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish to WinGet
+        if: steps.token-check.outputs.enabled == 'true'
+        uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
+        with:
+          identifier: margrop.WrongNotebook
+          installers-regex: 'WrongNotebook-Win-Setup-.*-x64\.exe$'
+          release-tag: ${{ github.ref_name }}
+          token: ${{ secrets.WINGET_TOKEN }}
+
+  apt:
+    name: Update APT Repository
+    needs: [release]
+    # 仅正式版标签（不含 -）更新官网仓库的 apt/ 索引并 GPG 签名；未配置密钥时跳过而不阻断主发布
+    if: github.server_url == 'https://github.com' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check APT publishing secrets
+        id: secret-check
+        env:
+          APT_GPG_PRIVATE_KEY_BASE64: ${{ secrets.APT_GPG_PRIVATE_KEY_BASE64 }}
+          PAGES_DEPLOY_KEY: ${{ secrets.PAGES_DEPLOY_KEY }}
+        run: |
+          if [ -z "$APT_GPG_PRIVATE_KEY_BASE64" ] || [ -z "$PAGES_DEPLOY_KEY" ]; then
+            echo "::warning::未配置 APT_GPG_PRIVATE_KEY_BASE64 或 PAGES_DEPLOY_KEY，跳过更新 APT 源（见 doc/INSTALL_PACKAGES.md）"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.secret-check.outputs.enabled == 'true'
+        with:
+          path: repo
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.secret-check.outputs.enabled == 'true'
+        with:
+          repository: margrop/wrong-notebook-github-pages
+          ssh-key: ${{ secrets.PAGES_DEPLOY_KEY }}
+          path: pages
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.secret-check.outputs.enabled == 'true'
+        with:
+          node-version: '24'
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.secret-check.outputs.enabled == 'true'
+        with:
+          path: debs
+          pattern: package-desktop-linux-*
+          merge-multiple: true
+
+      - name: Generate and sign APT index
+        if: steps.secret-check.outputs.enabled == 'true'
+        env:
+          APT_GPG_PRIVATE_KEY_BASE64: ${{ secrets.APT_GPG_PRIVATE_KEY_BASE64 }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          node repo/scripts/package/apt-repo.mjs \
+            --amd64-deb "debs/WrongNotebook-Linux-${VERSION}-amd64.deb" \
+            --arm64-deb "debs/WrongNotebook-Linux-${VERSION}-arm64.deb" \
+            --output-dir pages/apt
+
+          GNUPGHOME="$(mktemp -d)"
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          chmod 700 "$GNUPGHOME"
+          export GNUPGHOME
+          echo "$APT_GPG_PRIVATE_KEY_BASE64" | base64 -d | gpg --batch --import
+          KEY_FPR="$(gpg --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')"
+          gpg --batch --yes --digest-algo SHA256 -abs -u "$KEY_FPR" -o pages/apt/dists/stable/Release.gpg pages/apt/dists/stable/Release
+          gpg --batch --yes --digest-algo SHA256 --clearsign -u "$KEY_FPR" -o pages/apt/dists/stable/InRelease pages/apt/dists/stable/Release
+          gpg --verify pages/apt/dists/stable/InRelease
+
+      - name: Commit and push APT repository update
+        if: steps.secret-check.outputs.enabled == 'true'
+        working-directory: pages
+        run: |
+          if git diff --quiet apt/; then
+            echo "APT 索引无变化，跳过推送"
+            exit 0
+          fi
+          VERSION="${GITHUB_REF_NAME#v}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add apt/
+          git commit -m "chore(apt): 更新 APT 源至 v${VERSION}"
+          git push origin HEAD:main
+
+  cnb:
+    name: Sync CNB Release
+    needs: [release]
+    # 仅正式版标签（不含 -）自动同步全量安装包至 CNB（cnb.cool）同名 Release，提供国内 CDN 免登录直链；
+    # 未配置 CNB_TOKEN 或 CNB_REPO 时跳过而不阻断主发布
+    if: github.server_url == 'https://github.com' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check CNB release sync config
+        id: config-check
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CNB_REPO: ${{ vars.CNB_REPO }}
+        run: |
+          if [ -z "$CNB_TOKEN" ] || [ -z "$CNB_REPO" ]; then
+            echo "::warning::未配置 CNB_TOKEN 或 CNB_REPO，跳过同步 CNB Release（见 doc/INSTALL_PACKAGES.md）"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.config-check.outputs.enabled == 'true'
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.config-check.outputs.enabled == 'true'
+        with:
+          node-version: '24'
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.config-check.outputs.enabled == 'true'
+        with:
+          path: assets
+          pattern: package-*
+          merge-multiple: true
+
+      - name: Fetch release notes and checksums
+        if: steps.config-check.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern 'SHA256SUMS.txt' --dir assets --clobber
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json body --jq '.body' > release-body.md || true
+
+      - name: Sync release assets to CNB
+        if: steps.config-check.outputs.enabled == 'true'
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CNB_REPO: ${{ vars.CNB_REPO }}
+        run: |
+          node scripts/package/cnb-release.mjs \
+            --repo "$CNB_REPO" \
+            --tag "$GITHUB_REF_NAME" \
+            --assets-dir assets \
+            --body-file release-body.md
+
+  baidu-pan:
+    name: Sync Baidu Pan Release
+    needs: [release]
+    # 仅正式版标签（不含 -）自动同步全量各平台安装包至百度网盘固定分享目录并清理旧版；
+    # 未配置百度网盘 Secrets 或 BAIDU_PAN_DIR 时跳过而不阻断主发布
+    if: github.server_url == 'https://github.com' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check Baidu Pan config
+        id: config-check
+        env:
+          BAIDU_PAN_APP_KEY: ${{ secrets.BAIDU_PAN_APP_KEY }}
+          BAIDU_PAN_SECRET_KEY: ${{ secrets.BAIDU_PAN_SECRET_KEY }}
+          BAIDU_PAN_REFRESH_TOKEN: ${{ secrets.BAIDU_PAN_REFRESH_TOKEN }}
+          BAIDU_PAN_DIR: ${{ vars.BAIDU_PAN_DIR }}
+        run: |
+          if [ -z "$BAIDU_PAN_APP_KEY" ] || [ -z "$BAIDU_PAN_SECRET_KEY" ] || [ -z "$BAIDU_PAN_REFRESH_TOKEN" ] || [ -z "$BAIDU_PAN_DIR" ]; then
+            echo "::warning::未完整配置百度网盘 Secrets 或 BAIDU_PAN_DIR，跳过同步百度网盘（见 doc/INSTALL_PACKAGES.md）"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.config-check.outputs.enabled == 'true'
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.config-check.outputs.enabled == 'true'
+        with:
+          node-version: '24'
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.config-check.outputs.enabled == 'true'
+        with:
+          path: assets
+          pattern: package-*
+          merge-multiple: true
+
+      - name: Fetch release checksums
+        if: steps.config-check.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern 'SHA256SUMS.txt' --dir assets --clobber
+
+      - name: Upload all release installers to Baidu Pan
+        if: steps.config-check.outputs.enabled == 'true'
+        env:
+          BAIDU_PAN_APP_KEY: ${{ secrets.BAIDU_PAN_APP_KEY }}
+          BAIDU_PAN_SECRET_KEY: ${{ secrets.BAIDU_PAN_SECRET_KEY }}
+          BAIDU_PAN_REFRESH_TOKEN: ${{ secrets.BAIDU_PAN_REFRESH_TOKEN }}
+          BAIDU_PAN_DIR: ${{ vars.BAIDU_PAN_DIR }}
+          BAIDU_PAN_SECRET_WRITE_TOKEN: ${{ secrets.BAIDU_PAN_SECRET_WRITE_TOKEN }}
+        run: |
+          TOKEN_FILE="$RUNNER_TEMP/baidu-pan-refresh-token.txt"
+          rm -f "$TOKEN_FILE"
+          set +e
+          node scripts/package/baidu-pan-upload.mjs \
+            --dir "$BAIDU_PAN_DIR" \
+            --assets-dir assets \
+            --prune-old \
+            --save-refresh-token-file "$TOKEN_FILE"
+          STATUS=$?
+          set -e
+          if [ -s "$TOKEN_FILE" ]; then
+            if [ -n "$BAIDU_PAN_SECRET_WRITE_TOKEN" ]; then
+              GH_TOKEN="$BAIDU_PAN_SECRET_WRITE_TOKEN" gh secret set BAIDU_PAN_REFRESH_TOKEN --repo "$GITHUB_REPOSITORY" < "$TOKEN_FILE"
+              echo "已自动轮转更新 GitHub Secret BAIDU_PAN_REFRESH_TOKEN"
+            else
+              echo "::warning::百度网盘 refresh_token 为一次性轮转，未配置 BAIDU_PAN_SECRET_WRITE_TOKEN（需本仓库 Secrets 写权限的 PAT），无法自动回写新令牌"
+            fi
+          fi
+          rm -f "$TOKEN_FILE"
+          exit "$STATUS"
+
+

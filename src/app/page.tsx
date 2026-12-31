@@ -3,14 +3,15 @@
 import { useState, Suspense, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { Camera, ChevronDown, ChevronUp, FileUp, PenLine, Sparkles } from "lucide-react";
+import { Camera, CheckCircle2, ChevronDown, ChevronUp, FileUp, Loader2, PenLine, Sparkles } from "lucide-react";
+import Link from "next/link";
 import { AdminHomeView } from "@/components/admin/admin-home-view";
 import { BatchImportPanel } from "@/components/batch-import-panel";
 import { CorrectionEditor } from "@/components/correction-editor";
 import { DirectTextEditor } from "@/components/direct-text-editor";
 import { FileImportPanel } from "@/components/file-import/file-import-panel";
 import { HomeHero } from "@/components/home-hero";
-import { ImageCropper } from "@/components/image-cropper";
+import { ImportCropper } from "@/components/import-cropper";
 import { ImportResultBanner } from "@/components/import-result-banner";
 import { NotebookSelector } from "@/components/notebook-selector";
 import { PendingImportTask } from "@/components/import-tasks/pending-import-task";
@@ -31,7 +32,7 @@ import { apiClient } from "@/lib/api-client";
 import { frontendLogger } from "@/lib/frontend-logger";
 import { usePageTitle } from "@/lib/page-title";
 import { useMobileViewport } from "@/lib/hooks/use-mobile-viewport";
-import { MAX_QUESTION_PARTS, useQuestionImport } from "@/lib/hooks/use-question-import";
+import { useQuestionImport } from "@/lib/hooks/use-question-import";
 import { useStoredChoice } from "@/lib/hooks/use-stored-choice";
 import { HOME_INPUT_MODES, INPUT_MODE_STORAGE_KEY } from "@/lib/ui-preferences";
 import type { HomeInputMode } from "@/lib/ui-preferences";
@@ -125,7 +126,7 @@ function HomeContent() {
 
     return (
         <main className="min-h-screen">
-            <ProgressFeedback status={flow.analysisStep} completed={flow.completedStages} />
+            <ProgressFeedback status={flow.analysisStep} completed={flow.completedStages} onCancel={flow.cancelAnalysis} />
 
             <div className={`mx-auto space-y-6 px-4 py-6 md:px-8 md:py-8 ${flow.step === "review" ? "max-w-6xl" : "max-w-4xl"}`}>
                 <QuestionSaveError message={flow.saveError} onDismiss={flow.dismissSaveError} />
@@ -137,6 +138,7 @@ function HomeContent() {
                                 itemCount={totalItems}
                                 dueCount={dueCount}
                                 targetNotebook={targetNotebook?.name}
+                                notebooks={notebooks}
                             />
                         )}
 
@@ -215,7 +217,7 @@ function HomeContent() {
                                 <>
                                     {flow.parts.length > 0 && (
                                         <QuestionPartsBar
-                                            parts={flow.parts.map((part) => part.dataUrl)}
+                                            {...flow.partControls}
                                             busy={flow.isBusy}
                                             onFinish={() => void flow.finishParts()}
                                             onDiscard={flow.discardParts}
@@ -230,6 +232,31 @@ function HomeContent() {
                                         mobileCaptureOnly={isMobile}
                                         confirmBeforeImport={flow.confirmBeforeImport}
                                     />
+                                    {isMobile && flow.pendingTask && !flow.showPendingTaskCard && (
+                                        <div
+                                            data-testid="mobile-silent-task-bar"
+                                            className="flex items-center justify-between gap-2 rounded-lg border bg-card/80 px-3 py-2 text-xs text-muted-foreground"
+                                        >
+                                            <span className="flex min-w-0 items-center gap-1.5 truncate">
+                                                {flow.pendingTask.status === "saved" ? (
+                                                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                                                ) : (
+                                                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
+                                                )}
+                                                <span className="truncate">
+                                                    {flow.pendingTask.status === "saved"
+                                                        ? t.upload.mobileSilentDone
+                                                        : t.upload.mobileSilentRecognizing}
+                                                </span>
+                                            </span>
+                                            <Link
+                                                href="/import-tasks"
+                                                className="shrink-0 font-medium text-primary hover:underline"
+                                            >
+                                                {t.upload.mobileViewProgress}
+                                            </Link>
+                                        </div>
+                                    )}
                                 </>
                             ) : activeInputMode === "text" ? (
                                 <TextInputZone
@@ -254,18 +281,7 @@ function HomeContent() {
                     </>
                 )}
 
-                {flow.croppingImage && (
-                    <ImageCropper
-                        imageSrc={flow.croppingImage}
-                        open={flow.isCropperOpen}
-                        onClose={flow.closeCropper}
-                        onRegionsSelected={flow.cropRegions}
-                        allowMulti={flow.parts.length === 0}
-                        onAutoSplit={flow.parts.length === 0 ? flow.autoSplitImage : undefined}
-                        onAddPart={flow.parts.length < MAX_QUESTION_PARTS - 1 ? flow.addPart : undefined}
-                        partCount={flow.parts.length}
-                    />
-                )}
+                <ImportCropper flow={flow} />
 
                 {flow.step === "review" && flow.parsedData && (
                     <CorrectionEditor

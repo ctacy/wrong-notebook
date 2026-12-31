@@ -75,6 +75,22 @@ const selectPaper = (value: string) => act(async () => {
     select.dispatchEvent(new Event('change', { bubbles: true }));
 });
 
+it('校对页五个字段默认预览，只有选中的字段切换到源代码', async () => {
+    await renderEditor();
+    const pane = container.querySelector('#correction-edit-pane')!;
+    const selected = () => Array.from(pane.querySelectorAll('[role="tab"][aria-selected="true"]'), tab => tab.textContent);
+    const { preview, source } = translations.zh.markdownEditor;
+    expect(selected()).toEqual(Array(5).fill(preview));
+    const pinyin = () => pane.textContent?.includes(translations.zh.pinyinToolbar.title);
+    expect(pinyin()).toBe(false);
+    await clickButton(source);
+    expect(pinyin()).toBe(true);
+    expect(selected()).toEqual([source, preview, preview, preview, preview]);
+    expect(pane.querySelector('textarea')?.value).toBe('求和');
+    await act(async () => pane.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1].click());
+    expect(selected()).toEqual(Array(5).fill(preview));
+});
+
 describe('校对页的默认卷别与手工覆盖', () => {
     it('保留题目已有的年级，允许选择其他年级后保存', async () => {
         await renderEditor({ gradeSemester: '四年级上' });
@@ -185,5 +201,49 @@ describe('校对页的默认卷别与手工覆盖', () => {
         await clickButton(translations.zh.figure.remove);
         await clickButton(translations.zh.editor.save);
         expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ hasFigure: false, figureSvg: null }));
+    });
+
+    it('校对页自带「本题无配图」开关，可取消 AI 生成的配图并支持恢复', async () => {
+        await act(async () => root.render(
+            <LanguageProvider><CorrectionEditor
+                initialData={{
+                    questionText: '例题 6', answerText: '4', analysis: '解析', subject: '数学', knowledgePoints: [], requiresImage: false,
+                    wrongAnswerText: '', mistakeAnalysis: '', mistakeStatus: 'unknown',
+                    hasFigure: true, figureSvg: '<svg/>', figureImage: 'data:image/png;base64,QUJD',
+                }}
+                initialSubjectId="math"
+                onSave={onSave}
+                onCancel={() => undefined}
+            /></LanguageProvider>,
+        ));
+
+        const toggle = container.querySelector('[role="switch"]') as HTMLButtonElement | null;
+        expect(toggle).not.toBeNull();
+        expect(toggle!.getAttribute('aria-checked')).toBe('false');
+
+        // 开启「本题无配图」
+        await act(async () => {
+            toggle!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        });
+        expect(toggle!.getAttribute('aria-checked')).toBe('true');
+
+        await clickButton(translations.zh.editor.save);
+        expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+            hasFigure: false,
+            figureSvg: null,
+            figureImage: null,
+        }));
+
+        // 关闭开关可恢复原配图
+        await act(async () => {
+            toggle!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        });
+        expect(toggle!.getAttribute('aria-checked')).toBe('false');
+        await clickButton(translations.zh.editor.save);
+        expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({
+            hasFigure: true,
+            figureSvg: '<svg/>',
+            figureImage: 'data:image/png;base64,QUJD',
+        }));
     });
 });

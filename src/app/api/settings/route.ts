@@ -11,10 +11,12 @@ import type { OpenAIInstance } from "@/types/api";
 import { isValidTimeZone } from "@/lib/date-time";
 import { VENDOR_PROVIDER_IDS } from "@/lib/ai/vendor-presets";
 import { AI_PROVIDER_IDS } from "@/lib/ai/routing";
-import { THINKING_LEVELS } from "@/lib/ai/thinking-level";
+import { normalizeThinkingPolicy, THINKING_LEVELS, THINKING_STRATEGIES, THINKING_TASK_GROUPS } from "@/lib/ai/thinking-level";
 import { CLOUD_TTS_PROVIDERS, TTS_MODES } from "@/lib/tts/constants";
 import { isQuestionNumbering } from "@/lib/seq-no/seq-no-format";
 import { TEACHING_RULES } from "@/lib/ai/teaching-rules/manifest";
+import { normalizeHttpBaseUrl } from "@/lib/utils";
+import { assertSafeExternalUrl } from "@/lib/outbound-url";
 
 const logger = createLogger('api:settings');
 
@@ -34,6 +36,15 @@ const openaiResponsesSchema = z.object({
 });
 
 /** 渠道分工：空字符串表示跟随默认渠道，其余必须为内置渠道；各角色可单独覆盖模型 */
+/** 按任务组配置思考强度：strategy 为预设或 custom，taskLevels 允许空字符串表示恢复默认 */
+const thinkingPolicySchema = z.object({
+    strategy: z.enum(THINKING_STRATEGIES).optional(),
+    taskLevels: z.partialRecord(
+        z.enum(THINKING_TASK_GROUPS),
+        z.union([z.literal(''), thinkingLevelSchema]),
+    ).optional(),
+}).strict();
+
 const routingSchema = z.object({
     vision: z.union([z.literal(''), z.enum(AI_PROVIDER_IDS)]).optional(),
     visionModel: z.string().trim().max(200).optional(),
@@ -95,6 +106,7 @@ const SETTINGS_FIELDS = new Set<string>([
     'minimaxCode',
     'minimaxCodeGlobal',
     'routing',
+    'thinking',
     'prompts',
     'timeouts',
     'tts',
@@ -166,6 +178,11 @@ async function handlePost(req: Request) {
         if (body.aiConcurrencyLimit !== undefined && !isValidConcurrencyLimit(body.aiConcurrencyLimit)) {
             return badRequest('INVALID_AI_CONCURRENCY_LIMIT');
         }
+        if (body.thinking !== undefined) {
+            const parsed = thinkingPolicySchema.safeParse(body.thinking);
+            if (!parsed.success) return badRequest('INVALID_AI_THINKING_POLICY');
+            body.thinking = normalizeThinkingPolicy(parsed.data);
+        }
         if (body.routing !== undefined) {
             const parsed = routingSchema.safeParse(body.routing);
             if (!parsed.success) return badRequest('INVALID_AI_ROUTING');
@@ -211,6 +228,50 @@ async function handlePost(req: Request) {
         )) {
             return badRequest('INVALID_AI_THINKING_LEVEL');
         }
+        // 统一校验所有 AI 渠道与云端语音出站地址，拦截云元数据等不安全目标
+        const outboundUrls: string[] = [];
+        if (typeof body.gemini?.baseUrl === 'string' && body.gemini.baseUrl.trim()) {
+            outboundUrls.push(body.gemini.baseUrl.trim());
+        }
+        if (typeof body.anthropic?.baseUrl === 'string' && body.anthropic.baseUrl.trim()) {
+            outboundUrls.push(body.anthropic.baseUrl.trim());
+        }
+        if (typeof body.azure?.endpoint === 'string' && body.azure.endpoint.trim()) {
+            outboundUrls.push(body.azure.endpoint.trim());
+        }
+        if (typeof body['openai-responses']?.baseUrl === 'string' && body['openai-responses'].baseUrl.trim()) {
+            outboundUrls.push(body['openai-responses'].baseUrl.trim());
+        }
+        if (Array.isArray(body.openai?.instances)) {
+            for (const instance of body.openai.instances as OpenAIInstance[]) {
+                if (typeof instance.baseUrl === 'string' && instance.baseUrl.trim()) {
+                    outboundUrls.push(instance.baseUrl.trim());
+                }
+            }
+        }
+        for (const id of VENDOR_PROVIDER_IDS) {
+            const vendor = body[id] as { baseUrl?: unknown } | undefined;
+            if (typeof vendor?.baseUrl === 'string' && vendor.baseUrl.trim()) {
+                outboundUrls.push(vendor.baseUrl.trim());
+            }
+        }
+        if (body.tts) {
+            for (const id of CLOUD_TTS_PROVIDERS) {
+                const endpoint = body.tts[id]?.endpoint;
+                if (typeof endpoint === 'string' && endpoint.trim()) {
+                    outboundUrls.push(endpoint.trim());
+                }
+            }
+        }
+        for (const rawUrl of outboundUrls) {
+            try {
+                const normalizedUrl = normalizeHttpBaseUrl(rawUrl);
+                await assertSafeExternalUrl(normalizedUrl, { allowPrivateAddresses: true });
+            } catch {
+                return badRequest('UNSAFE_OUTBOUND_URL');
+            }
+        }
+
         const currentConfig = getAppConfig();
 
         // Don't save masked keys if they somehow get sent back (for Gemini)

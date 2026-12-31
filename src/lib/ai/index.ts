@@ -14,9 +14,11 @@ import { resolveProviderAssignment, routeRole } from "./routing";
 import type { AiRouteRole } from "./routing";
 import type { AiProviderId, AppConfig } from "../config/types";
 import type { CompletionObserver } from "./completion";
-import type { AiCallScope } from "./usage";
+import type { AiCallKind, AiCallScope } from "./usage";
+import { resolveEffectiveThinkingLevel, type ThinkingLevel } from "./thinking-level";
 import type { AiAccountProvider, AiProviderOverride } from "./account";
 import { getAiAccountProvider } from "./account-provider";
+import { isMeteredAiUsageKind, isRefundableUpstreamError, refundDailyAiUsage } from './daily-limit';
 
 export * from "./types";
 export type { LLMClient, CompletionRequest, CompletionTask, CompletionImage } from "./llm-client";
@@ -118,13 +120,36 @@ export function resetFallbackCooldowns(): void {
  * 每次补全的 token 用量交给 AI 账户实现记录；所有调用受同一模型的并发上限约束。
  * 未指定单独配置时按渠道分工选择识别/文本渠道与模型，主渠道额度用完或凭据失效时改用备用渠道。
  */
+
+/** 当最终 AI 调用（含备用渠道降级后）仍因上游 5xx/超时失败时，自动退还本次预占的每日额度 */
+function wrapWithUpstreamQuotaRefund(service: AIService, scope: AiCallScope): AIService {
+    if (!scope.userId || !isMeteredAiUsageKind(scope.kind)) return service;
+    const usageKind = scope.kind;
+    return new Proxy(service, {
+        get(target, prop, receiver) {
+            const value = Reflect.get(target, prop, receiver);
+            if (typeof value !== 'function' || prop === 'constructor') return value;
+            return async (...args: unknown[]) => {
+                try {
+                    return await Promise.resolve(value.apply(target, args));
+                } catch (error) {
+                    if (isRefundableUpstreamError(error)) {
+                        void refundDailyAiUsage(scope.userId, usageKind);
+                    }
+                    throw error;
+                }
+            };
+        },
+    });
+}
+
 export async function getAIService(scope: AiCallScope): Promise<AIService> {
     const account = getAiAccountProvider();
     const override = await account.resolveConfig(scope);
     if (override) {
         const { service, key, provider } = createOverrideService(override);
         observe(service, account, scope, provider);
-        return applyConcurrencyLimit(service, key, scheduleOptionsFor(scope));
+        return wrapWithUpstreamQuotaRefund(applyConcurrencyLimit(service, key, scheduleOptionsFor(scope)), scope);
     }
     const config = getAppConfig();
     const vision = resolveProviderAssignment(config, 'vision');
@@ -136,11 +161,11 @@ export async function getAIService(scope: AiCallScope): Promise<AIService> {
         && !vision.fallback
         && !text.fallback
     ) {
-        const created = createProviderService(vision.primary, vision.primaryModel);
+        const created = createProviderService(vision.primary, vision.primaryModel, scope.kind);
         observe(created.service, account, scope, created.provider);
-        return applyConcurrencyLimit(created.service, created.key, scheduleOptionsFor(scope));
+        return wrapWithUpstreamQuotaRefund(applyConcurrencyLimit(created.service, created.key, scheduleOptionsFor(scope)), scope);
     }
-    return createRoutedService(account, scope, config);
+    return wrapWithUpstreamQuotaRefund(createRoutedService(account, scope, config), scope);
 }
 
 /**
@@ -156,7 +181,7 @@ function createRoutedService(account: AiAccountProvider, scope: AiCallScope, con
         const cacheKey = `${providerId}:${modelOverride ?? ''}`;
         const cached = channels.get(cacheKey);
         if (cached) return cached;
-        const created = createProviderService(providerId, modelOverride);
+        const created = createProviderService(providerId, modelOverride, scope.kind);
         observe(created.service, account, scope, created.provider);
         const limited = applyConcurrencyLimit(created.service, created.key, scheduleOptionsFor(scope));
         channels.set(cacheKey, limited);
@@ -264,41 +289,67 @@ function createOverrideService(override: AiProviderOverride): ChannelService {
     };
 }
 
-function createProviderService(provider: AiProviderId, modelOverride?: string): ChannelService {
+function createProviderService(provider: AiProviderId, modelOverride: string | undefined, kind: AiCallKind): ChannelService {
     // Always get fresh config
     const config = getAppConfig();
+    const resolveThinking = (targetProvider: AiProviderId, model: string | undefined, channelLevel: ThinkingLevel | undefined) =>
+        resolveEffectiveThinkingLevel({
+            provider: targetProvider,
+            model: model || '',
+            kind,
+            channelLevel,
+            policy: config.thinking,
+        });
 
     if (provider === "openai") {
         const activeConfig = getActiveOpenAIConfig();
-        const effectiveConfig = modelOverride ? { ...activeConfig, model: modelOverride } : activeConfig;
-        logger.info({ activeInstance: activeConfig?.name, model: effectiveConfig?.model }, 'Using OpenAI Provider');
+        const effectiveModel = modelOverride || activeConfig?.model;
+        const thinkingLevel = resolveThinking(provider, effectiveModel, activeConfig?.thinkingLevel);
+        const effectiveConfig = activeConfig ? { ...activeConfig, model: effectiveModel, thinkingLevel } : activeConfig;
+        logger.info({ activeInstance: activeConfig?.name, model: effectiveConfig?.model, thinkingLevel }, 'Using OpenAI Provider');
         return { service: new OpenAIProvider(effectiveConfig), key: concurrencyKey(provider, effectiveConfig?.baseUrl, effectiveConfig?.model), provider };
     } else if (provider === "azure") {
-        const effectiveConfig = modelOverride ? { ...config.azure, deploymentName: modelOverride, model: modelOverride } : config.azure;
-        logger.info({ deployment: effectiveConfig?.deploymentName }, 'Using Azure OpenAI Provider');
+        const effectiveModel = modelOverride || config.azure?.deploymentName || config.azure?.model;
+        const thinkingLevel = resolveThinking(provider, effectiveModel, config.azure?.thinkingLevel);
+        const effectiveConfig = {
+            ...config.azure,
+            ...(modelOverride ? { deploymentName: modelOverride, model: modelOverride } : {}),
+            thinkingLevel,
+        };
+        logger.info({ deployment: effectiveConfig?.deploymentName, thinkingLevel }, 'Using Azure OpenAI Provider');
         return { service: new AzureOpenAIProvider(effectiveConfig), key: concurrencyKey(provider, effectiveConfig?.endpoint, effectiveConfig?.deploymentName), provider };
     } else if (provider === "anthropic") {
-        const effectiveConfig = modelOverride ? { ...config.anthropic, model: modelOverride } : config.anthropic;
-        logger.info({ model: effectiveConfig?.model }, 'Using Anthropic Provider');
+        const effectiveModel = modelOverride || config.anthropic?.model;
+        const thinkingLevel = resolveThinking(provider, effectiveModel, config.anthropic?.thinkingLevel);
+        const effectiveConfig = { ...config.anthropic, ...(modelOverride ? { model: modelOverride } : {}), thinkingLevel };
+        logger.info({ model: effectiveConfig?.model, thinkingLevel }, 'Using Anthropic Provider');
         return { service: new AnthropicProvider(effectiveConfig), key: concurrencyKey(provider, effectiveConfig?.baseUrl, effectiveConfig?.model), provider };
     } else if (provider === "minimax-code") {
-        const effectiveConfig = modelOverride ? { ...config.minimaxCode, model: modelOverride } : config.minimaxCode;
-        logger.info({ model: effectiveConfig?.model }, 'Using MiniMax Code OAuth Provider');
+        const effectiveModel = modelOverride || config.minimaxCode?.model;
+        const thinkingLevel = resolveThinking(provider, effectiveModel, config.minimaxCode?.thinkingLevel);
+        const effectiveConfig = { ...config.minimaxCode, ...(modelOverride ? { model: modelOverride } : {}), thinkingLevel };
+        logger.info({ model: effectiveConfig?.model, thinkingLevel }, 'Using MiniMax Code OAuth Provider');
         return { service: new MiniMaxCodeProvider(effectiveConfig), key: concurrencyKey(provider, undefined, effectiveConfig?.model), provider };
     } else if (provider === "minimax-code-global") {
-        const effectiveConfig = modelOverride ? { ...config.minimaxCodeGlobal, model: modelOverride } : config.minimaxCodeGlobal;
-        logger.info({ model: effectiveConfig?.model }, 'Using MiniMax Code OAuth (international) Provider');
+        const effectiveModel = modelOverride || config.minimaxCodeGlobal?.model;
+        const thinkingLevel = resolveThinking(provider, effectiveModel, config.minimaxCodeGlobal?.thinkingLevel);
+        const effectiveConfig = { ...config.minimaxCodeGlobal, ...(modelOverride ? { model: modelOverride } : {}), thinkingLevel };
+        logger.info({ model: effectiveConfig?.model, thinkingLevel }, 'Using MiniMax Code OAuth (international) Provider');
         return { service: new MiniMaxCodeProvider(effectiveConfig, 'global'), key: concurrencyKey(provider, undefined, effectiveConfig?.model), provider };
     } else if (provider === "gemini") {
-        const effectiveConfig = modelOverride ? { ...config.gemini, model: modelOverride } : config.gemini;
-        logger.info({ model: effectiveConfig?.model }, 'Using Gemini Provider');
+        const effectiveModel = modelOverride || config.gemini?.model;
+        const thinkingLevel = resolveThinking(provider, effectiveModel, config.gemini?.thinkingLevel);
+        const effectiveConfig = { ...config.gemini, ...(modelOverride ? { model: modelOverride } : {}), thinkingLevel };
+        logger.info({ model: effectiveConfig?.model, thinkingLevel }, 'Using Gemini Provider');
         return { service: new GeminiProvider(effectiveConfig), key: concurrencyKey(provider, effectiveConfig?.baseUrl, effectiveConfig?.model), provider };
     } else {
         // 按预设选择兼容协议；未知取值回退到默认的 MiniMax
         const vendor = isVendorProvider(provider) ? provider : 'minimax';
-        const vendorSettings = modelOverride ? { ...config[vendor], model: modelOverride } : config[vendor];
+        const effectiveModel = modelOverride || config[vendor]?.model || VENDOR_PRESETS[vendor].model;
+        const thinkingLevel = resolveThinking(vendor, effectiveModel, config[vendor]?.thinkingLevel);
+        const vendorSettings = { ...config[vendor], ...(modelOverride ? { model: modelOverride } : {}), thinkingLevel };
         const { service, config: vendorConfig } = createVendorProvider(vendor, vendorSettings);
-        logger.info({ vendor: VENDOR_PRESETS[vendor].name, model: vendorConfig.model }, 'Using vendor provider (OpenAI compatible)');
+        logger.info({ vendor: VENDOR_PRESETS[vendor].name, model: vendorConfig.model, thinkingLevel }, 'Using vendor provider (OpenAI compatible)');
         return { service, key: concurrencyKey(vendor, vendorConfig.baseUrl, vendorConfig.model), provider: vendor };
     }
 }
